@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Landscaping Tracker</title>
+<style>
+:root{--bg:#fbf5ec;--card:#fffdf9;--ink:#3c1e15;--mute:#7a5f52;--line:#ecd6bd;--pri:#3c1e15;--pri-ink:#f3d4b4;--soft:#f3d4b4;--acc:#7e8d98;--bad:#b3261e;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#2a150e;--card:#3c1e15;--ink:#f3d4b4;--mute:#bfa58f;--line:#5a3a2d;--pri:#f3d4b4;--pri-ink:#3c1e15;--soft:#4b2a1f;--acc:#8fa0ac;--bad:#f2837a;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#2a150e;--card:#3c1e15;--ink:#f3d4b4;--mute:#bfa58f;--line:#5a3a2d;--pri:#f3d4b4;--pri-ink:#3c1e15;--soft:#4b2a1f;--acc:#8fa0ac;--bad:#f2837a;color-scheme:dark}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.4 -apple-system,"Segoe UI",Arial,sans-serif}
+header{padding:14px 16px;background:#3c1e15;border-bottom:4px solid #f3d4b4}h1{margin:0;font-size:20px;color:#f3d4b4}header .note{color:#d9bd9f}
+nav{display:flex;gap:6px;overflow-x:auto;padding:10px 16px}nav button{white-space:nowrap}
+main{padding:0 16px 40px;max-width:1100px}
+button,input,select{font:inherit;color:var(--ink)}
+button{border:1px solid var(--line);background:var(--card);padding:6px 12px;border-radius:8px;cursor:pointer}
+button.on,button.pri{background:var(--pri);color:var(--pri-ink);border-color:var(--pri)}
+input,select{border:1px solid var(--line);background:var(--card);border-radius:6px;padding:5px 7px;min-width:0}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin:12px 0}
+.k{background:var(--soft);border-radius:10px;padding:10px;text-align:center}.k small{color:var(--mute);display:block}.k b{font-size:20px;color:var(--pri)}
+.box{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px;margin:12px 0}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:end}.row label{display:flex;flex-direction:column;font-size:12px;color:var(--mute)}
+.sc{overflow-x:auto}table{border-collapse:collapse;width:100%}th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}th{font-size:12px;color:var(--mute)}
+td.n,th.n{text-align:right}tr.click{cursor:pointer}.x{color:var(--bad);border:0;background:none;padding:2px 6px}
+.bar{height:10px;background:var(--pri);border-radius:5px;min-width:1px}.bar.e{background:var(--acc)}
+.note{color:var(--mute);font-size:12px}h2{font-size:15px;margin:0 0 8px}
+@media print{nav,header,.noprint{display:none}}
+</style></head><body>
+<header><h1>Great Outdoors Landscaping · Tracker</h1><div class="note" id="status">Loading…</div><div class="row noprint" style="margin-top:8px"><button onclick="exportData()">Export backup</button><button onclick="document.getElementById('imp').click()">Import backup</button><input id="imp" type="file" accept=".json" hidden onchange="importData(this.files[0])"></div></header>
+<nav id="nav"></nav><main id="view"></main>
+<script>
+const TYPES={Mowing:"S","Edging / Trimming":"S",Weeding:"S",Mulching:"S",Pruning:"S",Planting:"S",Fertilizing:"S",Irrigation:"S","Cleanup / Haul-away":"S",Estimating:"O","Drive Time":"O","Admin / Bookkeeping":"O","Equipment Maintenance":"O",Training:"O"};
+const CATS=["Fuel","Equipment & Repairs","Supplies / Materials","Mulch / Soil / Plants","Payroll / Labor","Insurance","Dump / Disposal Fees","Advertising","Software / Phone","Other"];
+const STAT=["Draft","Sent","Accepted","Declined","Completed"];
+const KINDS={
+ work:{t:"Work Log",f:[["date","Date","date"],["employee","Employee","text","emp"],["type","Type of work","sel",Object.keys(TYPES)],["location","Location","text","loc"],["hours","Hours","number"],["notes","Notes","text"]]},
+ rev:{t:"Revenue",f:[["date","Date","date"],["client","Client / location","text","loc"],["desc","Description","text"],["amount","Amount","number"],["inv","Invoice #","text"]]},
+ exp:{t:"Expenses",f:[["date","Date","date"],["cat","Category","sel",CATS],["vendor","Vendor / description","text"],["amount","Amount","number"],["notes","Notes","text"]]},
+ mil:{t:"Mileage",f:[["date","Date","date"],["route","From → To","text"],["purpose","Purpose / job","text"],["miles","Miles","number"]]}};
+const yr=new Date().getFullYear(),today=new Date().toISOString().slice(0,10);
+let rows=[],cfg={rate:0.725,tax:0,mileExp:true},tab="dash",from=yr+"-01-01",to=yr+"-12-31",sel=null,q="",DB=null;
+const $=s=>document.querySelector(s);
+const money=n=>(n||0).toLocaleString("en-US",{style:"currency",currency:"USD"});
+const num=v=>parseFloat(v)||0, hr=n=>(n||0).toFixed(1);
+function h(tag,a={},...kids){const e=document.createElement(tag);for(const k in a){if(k==="on")for(const ev in a.on)e.addEventListener(ev,a.on[ev]);else if(k==="cls")e.className=a[k];else if(k==="value")e.value=a[k];else e.setAttribute(k,a[k])}
+ kids.flat().forEach(c=>e.append(c instanceof Node?c:document.createTextNode(c??"")));return e}
+const of=k=>rows.filter(r=>r.kind===k), inR=r=>r.date>=from&&r.date<=to;
+const uid=()=>Math.random().toString(36).slice(2,10)+Date.now().toString(36);
+async function save(rec){const id=rec.id||uid();const {id:_,...d}=rec;const i=rows.findIndex(r=>r.id===id);const full={...d,id};
+ if(i>=0)rows[i]=full;else rows.push(full);
+ persist();render()}
+async function del(id){rows=rows.filter(r=>r.id!==id);persist();render()}
+const KEY="go-tracker-v1";
+function persist(){try{localStorage.setItem(KEY,JSON.stringify({rows,cfg}));$("#status").textContent="Saved in this browser."}catch(e){$("#status").textContent="Could not save: browser storage is unavailable."}}
+function saveCfg(){persist()}
+function exportData(){const a=h("a",{href:URL.createObjectURL(new Blob([JSON.stringify({rows,cfg})],{type:"application/json"})),download:"go-tracker-backup-"+today+".json"});document.body.append(a);a.click();a.remove()}
+function importData(f){if(!f)return;const r=new FileReader();r.onload=()=>{try{const d=JSON.parse(r.result);if(!Array.isArray(d.rows))throw 0;if(!confirm("Replace all current data with this backup?"))return;rows=d.rows;cfg={...cfg,...d.cfg};persist();render()}catch(e){alert("That file is not a valid backup.")}};r.readAsText(f)}
+function stats(a,b){const rv=of("rev").filter(r=>r.date>=a&&r.date<=b).reduce((s,r)=>s+num(r.amount),0);
+ let ex=of("exp").filter(r=>r.date>=a&&r.date<=b).reduce((s,r)=>s+num(r.amount),0);
+ if(cfg.mileExp)ex+=of("mil").filter(r=>r.date>=a&&r.date<=b).reduce((s,r)=>s+num(r.miles)*cfg.rate,0);
+ let sv=0,ot=0;of("work").filter(r=>r.date>=a&&r.date<=b).forEach(r=>{(TYPES[r.type]==="S"?sv+=num(r.hours):ot+=num(r.hours))});
+ return{rv,ex,pf:rv-ex,sv,ot,ph:sv+ot?(rv-ex)/(sv+ot):0}}
+function dash(){const s=stats(from,to),ytd=stats(yr+"-01-01",today).rv;
+ const K=[["Revenue YTD",money(ytd)],["Revenue",money(s.rv)],["Expenses",money(s.ex)],["Profit",money(s.pf)],["Profit / Hr",money(s.ph)],["Service Hours",hr(s.sv)],["Other Hours",hr(s.ot)]];
+ const fy=+from.slice(0,4),mo=[...Array(12)].map((_,i)=>{const m=String(i+1).padStart(2,"0"),a=`${fy}-${m}-01`,b=`${fy}-${m}-31`;return{m:new Date(fy,i,1).toLocaleString("en-US",{month:"short"}),...stats(a,b)}});
+ const mx=Math.max(1,...mo.map(m=>Math.max(m.rv,m.ex)));
+ const emps={};of("work").filter(inR).forEach(r=>{const e=r.employee||"(none)";emps[e]=emps[e]||[0,0];emps[e][TYPES[r.type]==="S"?0:1]+=num(r.hours)});
+ return h("div",{},
+  h("div",{cls:"box row"},h("label",{},"From",h("input",{type:"date",value:from,on:{change:e=>{from=e.target.value;render()}}})),h("label",{},"To",h("input",{type:"date",value:to,on:{change:e=>{to=e.target.value;render()}}})),
+   h("label",{},"Mileage rate $/mi",h("input",{type:"number",step:"0.001",value:cfg.rate,style:"width:90px",on:{change:e=>{cfg.rate=num(e.target.value);saveCfg();render()}}})),
+   h("label",{},"Mileage counts as expense",h("select",{on:{change:e=>{cfg.mileExp=e.target.value==="Yes";saveCfg();render()}}},...["Yes","No"].map(o=>h("option",{...(o===(cfg.mileExp?"Yes":"No")?{selected:""}:{})},o)))),
+   h("div",{cls:"note"},"Revenue YTD runs Jan 1 to today. Mileage rate is a placeholder: confirm the current IRS rate.")),
+  h("div",{cls:"cards"},K.map(([l,v])=>h("div",{cls:"k"},h("small",{},l),h("b",{},v)))),
+  h("div",{cls:"box sc"},h("h2",{},"Monthly summary, "+fy),h("table",{},h("thead",{},h("tr",{},["Month","Revenue","Expenses","Profit","Service hrs","Other hrs",""].map((t,i)=>h("th",{cls:i&&i<6?"n":""},t)))),
+   h("tbody",{},mo.map(m=>h("tr",{},h("td",{},m.m),h("td",{cls:"n"},money(m.rv)),h("td",{cls:"n"},money(m.ex)),h("td",{cls:"n"},money(m.pf)),h("td",{cls:"n"},hr(m.sv)),h("td",{cls:"n"},hr(m.ot)),
+    h("td",{style:"width:140px"},h("div",{cls:"bar",style:`width:${m.rv/mx*100}%`}),h("div",{cls:"bar e",style:`width:${m.ex/mx*100}%;margin-top:2px`}))))))),
+  h("div",{cls:"box sc"},h("h2",{},"Hours by employee (date range)"),h("table",{},h("thead",{},h("tr",{},["Employee","Service","Other","Total"].map((t,i)=>h("th",{cls:i?"n":""},t)))),
+   h("tbody",{},Object.entries(emps).map(([e,v])=>h("tr",{},h("td",{},e),h("td",{cls:"n"},hr(v[0])),h("td",{cls:"n"},hr(v[1])),h("td",{cls:"n"},hr(v[0]+v[1]))))))),
+  h("div",{cls:"note"},"Bars: dark/cream = revenue, slate = expenses."))}
+function log(k){const K=KINDS[k],F=K.f,inputs={};
+ const dl=n=>h("datalist",{id:"dl-"+n},[...new Set(rows.map(r=>n==="emp"?r.employee:r.location||r.client).filter(Boolean))].map(v=>h("option",{value:v})));
+ const form=h("div",{cls:"box row"},F.map(([key,lab,ty,x])=>{let el;
+  if(ty==="sel")el=h("select",{},...x.map(o=>h("option",{},o)));
+  else{el=h("input",{type:ty,...(ty==="date"?{value:today}:{}),...(ty==="number"?{step:"any",style:"width:90px"}:{}),...(x?{list:"dl-"+x}:{})})}
+  inputs[key]=el;return h("label",{},lab,el)}),
+  h("button",{cls:"pri",on:{click:()=>{const r={kind:k};F.forEach(([key])=>r[key]=inputs[key].value);if(!r.date)return;save(r)}}},"Add"),dl("emp"),dl("loc"));
+ const list=of(k).sort((a,b)=>b.date.localeCompare(a.date));
+ const tot=k==="work"?list.reduce((s,r)=>s+num(r.hours),0):k==="mil"?list.reduce((s,r)=>s+num(r.miles),0):list.reduce((s,r)=>s+num(r.amount),0);
+ const fmtv=(key,v)=>key==="amount"?money(num(v)):v;
+ return h("div",{},form,h("div",{cls:"box sc"},h("table",{},h("thead",{},h("tr",{},F.map(f=>h("th",{cls:f[2]==="number"?"n":""},f[1])),k==="mil"?h("th",{cls:"n"},"Deduction"):"",h("th",{}))),
+  h("tbody",{},list.map(r=>h("tr",{},F.map(([key,,ty])=>h("td",{cls:ty==="number"?"n":""},fmtv(key,r[key]))),k==="mil"?h("td",{cls:"n"},money(num(r.miles)*cfg.rate)):"",h("td",{},h("button",{cls:"x",title:"Delete",on:{click:()=>confirm("Delete this entry?")&&del(r.id)}},"✕")))))),
+  h("div",{cls:"note"},list.length+" entries · total "+(k==="work"||k==="mil"?tot.toFixed(1):money(tot)))))}
+const eTot=e=>(e.lines||[]).reduce((s,l)=>s+num(l.qty)*num(l.price),0)*(1+cfg.tax);
+function estimates(){
+ if(sel){const e=of("est").find(r=>r.id===sel);if(!e){sel=null;return estimates()}
+  const set=(k,v)=>{e[k]=v;save(e)},L=e.lines||(e.lines=[]);
+  const fld=(k,lab,ty="text")=>h("label",{},lab,h("input",{type:ty,value:e[k]||"",on:{change:ev=>set(k,ev.target.value)}}));
+  const sub=L.reduce((s,l)=>s+num(l.qty)*num(l.price),0);
+  return h("div",{},h("div",{cls:"noprint row"},h("button",{on:{click:()=>{sel=null;render()}}},"← All estimates"),h("button",{on:{click:()=>window.print()}},"Print"),h("button",{on:{click:()=>confirm("Delete this estimate?")&&(del(e.id),sel=null)}},"Delete")),
+   h("div",{cls:"box"},h("h2",{},"Estimate "+(e.num||"")),h("div",{cls:"row"},fld("num","Estimate #"),fld("date","Date","date"),fld("client","Client"),fld("addr","Property / address"),fld("job","Job description"),
+    h("label",{},"Status",h("select",{on:{change:ev=>set("status",ev.target.value)}},...STAT.map(s=>h("option",{...(s===(e.status||"Draft")?{selected:""}:{})},s)))))),
+   h("div",{cls:"box sc"},h("table",{},h("thead",{},h("tr",{},["Description","Qty","Unit","Unit price","Amount",""].map((t,i)=>h("th",{cls:i>2?"n":""},t)))),
+    h("tbody",{},L.map((l,i)=>{const f=(k,w,ty="text")=>h("td",{},h("input",{type:ty,value:l[k]??"",style:`width:${w}`,on:{change:ev=>{l[k]=ev.target.value;save(e)}}}));
+     return h("tr",{},f("desc","260px"),f("qty","70px","number"),f("unit","70px"),f("price","90px","number"),h("td",{cls:"n"},money(num(l.qty)*num(l.price))),h("td",{},h("button",{cls:"x noprint",on:{click:()=>{L.splice(i,1);save(e)}}},"✕")))})),
+    h("tfoot",{},h("tr",{},h("td",{colspan:4,cls:"n"},"Subtotal"),h("td",{cls:"n"},money(sub)),h("td")),h("tr",{},h("td",{colspan:4,cls:"n"},"Tax ("+(cfg.tax*100).toFixed(1)+"%)"),h("td",{cls:"n"},money(sub*cfg.tax)),h("td")),h("tr",{},h("td",{colspan:4,cls:"n"},h("b",{},"Total")),h("td",{cls:"n"},h("b",{},money(sub*(1+cfg.tax)))),h("td")))),
+    h("button",{cls:"noprint",on:{click:()=>{L.push({desc:"",qty:1,unit:"job",price:0});save(e)}}},"+ Add line"),
+    h("label",{cls:"noprint"},"Tax rate %",h("input",{type:"number",step:"0.1",value:cfg.tax*100,style:"width:80px",on:{change:ev=>{cfg.tax=num(ev.target.value)/100;saveCfg();render()}}}))))}
+ const nxt=()=>"EST-"+String(Math.max(0,...of("est").map(e=>parseInt((e.num||"").replace(/\D/g,""))||0))+1).padStart(3,"0");
+ const body=h("tbody");const fill=()=>{body.replaceChildren(...of("est").filter(e=>[e.num,e.client,e.addr,e.job,e.status].join(" ").toLowerCase().includes(q.toLowerCase())).sort((a,b)=>(b.num||"").localeCompare(a.num||"")).map(e=>
+  h("tr",{cls:"click",on:{click:()=>{sel=e.id;render()}}},h("td",{},e.num),h("td",{},e.date),h("td",{},e.client),h("td",{},e.addr),h("td",{},e.job),h("td",{},e.status),h("td",{cls:"n"},money(eTot(e))))))};fill();
+ return h("div",{},h("div",{cls:"box row"},h("button",{cls:"pri",on:{click:()=>{const e={kind:"est",num:nxt(),date:today,status:"Draft",lines:[{desc:"",qty:1,unit:"job",price:0}]};save(e).then(()=>{sel=rows.find(r=>r.num===e.num&&r.kind==="est")?.id;render()})}}},"+ New estimate"),
+  h("label",{},"Search",h("input",{type:"search",placeholder:"number, client, address…",on:{input:ev=>{q=ev.target.value;fill()}}}))),
+  h("div",{cls:"box sc"},h("h2",{},"Estimates: table of contents"),h("table",{},h("thead",{},h("tr",{},["Estimate #","Date","Client","Property","Job","Status","Total"].map((t,i)=>h("th",{cls:i>5?"n":""},t)))),body),h("div",{cls:"note"},"Click a row to open, edit, or print it.")))}
+const TABS=[["dash","Dashboard"],["work","Work Log"],["rev","Revenue"],["exp","Expenses"],["mil","Mileage"],["est","Estimates"]];
+function render(){$("#nav").replaceChildren(...TABS.map(([k,l])=>h("button",{cls:tab===k?"on":"",on:{click:()=>{tab=k;sel=null;render()}}},l)));
+ $("#view").replaceChildren(tab==="dash"?dash():tab==="est"?estimates():log(tab))}
+render();
+try{const d=JSON.parse(localStorage.getItem(KEY)||"null");if(d){rows=d.rows||[];cfg={...cfg,...d.cfg}}}catch(e){}
+$("#status").textContent="Saved in this browser. Use Export backup regularly.";render();
+</script></body></html>
