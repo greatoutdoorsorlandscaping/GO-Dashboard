@@ -25,7 +25,7 @@ td.n,th.n{text-align:right}tr.click{cursor:pointer}.x{color:var(--bad);border:0;
 .note{color:var(--mute);font-size:12px}h2{font-size:15px;margin:0 0 8px}
 @media print{nav,header,.noprint{display:none}}
 </style></head><body>
-<header><h1>Great Outdoors Landscaping · Tracker</h1><div class="note" id="status">Loading…</div><div class="row noprint" style="margin-top:8px"><button onclick="exportData()">Export backup</button><button onclick="document.getElementById('imp').click()">Import backup</button><input id="imp" type="file" accept=".json" hidden onchange="importData(this.files[0])"></div></header>
+<header><h1>Great Outdoors Landscaping · Tracker</h1><div class="note" id="status">Loading…</div><div class="row noprint" style="margin-top:8px"><button onclick="exportData()">Export backup</button><button onclick="document.getElementById('imp').click()">Import backup / CSV</button><input id="imp" type="file" accept=".json,.csv" hidden onchange="importData(this.files[0])"></div></header>
 <nav id="nav"></nav><main id="view"></main>
 <script>
 const TYPES={Mowing:"S","Edging / Trimming":"S",Weeding:"S",Mulching:"S",Pruning:"S",Planting:"S",Fertilizing:"S",Irrigation:"S","Cleanup / Haul-away":"S",Estimating:"O","Drive Time":"O","Admin / Bookkeeping":"O","Equipment Maintenance":"O",Training:"O"};
@@ -53,7 +53,19 @@ const KEY="go-tracker-v1";
 function persist(){try{localStorage.setItem(KEY,JSON.stringify({rows,cfg}));$("#status").textContent="Saved in this browser."}catch(e){$("#status").textContent="Could not save: browser storage is unavailable."}}
 function saveCfg(){persist()}
 function exportData(){const a=h("a",{href:URL.createObjectURL(new Blob([JSON.stringify({rows,cfg})],{type:"application/json"})),download:"go-tracker-backup-"+today+".json"});document.body.append(a);a.click();a.remove()}
-function importData(f){if(!f)return;const r=new FileReader();r.onload=()=>{try{const d=JSON.parse(r.result);if(!Array.isArray(d.rows))throw 0;if(!confirm("Replace all current data with this backup?"))return;rows=d.rows;cfg={...cfg,...d.cfg};persist();render()}catch(e){alert("That file is not a valid backup.")}};r.readAsText(f)}
+function parseCSV(t){const R=[];let r=[],c="",q=false;for(let i=0;i<t.length;i++){const ch=t[i];if(q){if(ch==='"'){if(t[i+1]==='"'){c+='"';i++}else q=false}else c+=ch}else if(ch==='"')q=true;else if(ch===","){r.push(c);c=""}else if(ch==="\n"||ch==="\r"){if(ch==="\r"&&t[i+1]==="\n")i++;r.push(c);c="";R.push(r);r=[]}else c+=ch}
+ if(c||r.length){r.push(c);R.push(r)}return R.filter(x=>x.some(v=>v.trim()))}
+function isoDate(v){v=(v||"").trim();let m;if(/^\d{4}-\d{2}-\d{2}$/.test(v))return v;if(m=v.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})$/)){const y=m[3].length===2?"20"+m[3]:m[3];return `${y}-${m[1].padStart(2,"0")}-${m[2].padStart(2,"0")}`}return ""}
+function importCSV(text){const R=parseCSV(text.replace(/^\uFEFF/,""));if(R.length<2)return alert("No rows found in that CSV.");
+ const H=R[0].map(x=>x.trim().toLowerCase());const has=k=>H.includes(k);
+ const guess=has("hours")?"work":has("miles")?"mil":has("vendor")||has("cat")?"exp":has("client")||has("inv")?"rev":null;
+ const out=[],bad=[];R.slice(1).forEach((row,n)=>{const o={};H.forEach((k,i)=>o[k]=(row[i]||"").trim());const kind=o.kind||guess;
+  if(!KINDS[kind]){bad.push(n+2);return}const d=isoDate(o.date);if(!d){bad.push(n+2);return}
+  const rec={kind,id:uid()};KINDS[kind].f.forEach(([k,,ty])=>rec[k]=ty==="number"?String(num(String(o[k]||"").replace(/[$,]/g,""))):(o[k]||""));rec.date=d;out.push(rec)});
+ if(!out.length)return alert("No valid rows. Each row needs a date (YYYY-MM-DD or M/D/YYYY)."+(bad.length?" Problem rows: "+bad.slice(0,10).join(", "):""));
+ if(!confirm("Add "+out.length+" rows to your data?"+(bad.length?" ("+bad.length+" skipped: rows "+bad.slice(0,10).join(", ")+")":"")))return;
+ rows.push(...out);persist();render()}
+function importData(f){if(!f)return;if(/\.csv$/i.test(f.name)){const r=new FileReader();r.onload=()=>importCSV(r.result);r.readAsText(f);return}const r=new FileReader();r.onload=()=>{try{const d=JSON.parse(r.result);if(!Array.isArray(d.rows))throw 0;if(!confirm("Replace all current data with this backup?"))return;rows=d.rows;cfg={...cfg,...d.cfg};persist();render()}catch(e){alert("That file is not a valid backup.")}};r.readAsText(f)}
 function stats(a,b){const rv=of("rev").filter(r=>r.date>=a&&r.date<=b).reduce((s,r)=>s+num(r.amount),0);
  let ex=of("exp").filter(r=>r.date>=a&&r.date<=b).reduce((s,r)=>s+num(r.amount),0);
  if(cfg.mileExp)ex+=of("mil").filter(r=>r.date>=a&&r.date<=b).reduce((s,r)=>s+num(r.miles)*cfg.rate,0);
