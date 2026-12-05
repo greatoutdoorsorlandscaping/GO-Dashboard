@@ -25,7 +25,7 @@ td.n,th.n{text-align:right}tr.click{cursor:pointer}.x{color:var(--bad);border:0;
 .note{color:var(--mute);font-size:12px}h2{font-size:15px;margin:0 0 8px}
 @media print{nav,header,.noprint{display:none}}
 </style></head><body>
-<header><h1>Great Outdoors Landscaping · Tracker</h1><div class="note" id="status">Loading…</div><div class="row noprint" style="margin-top:8px"><button onclick="exportData()">Export backup</button><button onclick="document.getElementById('imp').click()">Import backup / CSV</button><input id="imp" type="file" accept=".json,.csv" hidden onchange="importData(this.files[0])"></div></header>
+<header><h1>Great Outdoors Landscaping · Tracker</h1><div class="note" id="status">Loading…</div><div class="row noprint" style="margin-top:8px"><button onclick="exportData()">Export backup</button><button onclick="document.getElementById('imp').click()">Import backup / CSV</button><input id="imp" type="file" hidden onchange="importData(this.files[0]);this.value=''"></div></header>
 <nav id="nav"></nav><main id="view"></main>
 <script>
 const TYPES={Mowing:"S","Edging / Trimming":"S",Weeding:"S",Mulching:"S",Pruning:"S",Planting:"S",Fertilizing:"S",Irrigation:"S","Cleanup / Haul-away":"S",Estimating:"O","Drive Time":"O","Admin / Bookkeeping":"O","Equipment Maintenance":"O",Training:"O"};
@@ -70,9 +70,9 @@ function stats(a,b){const rv=of("rev").filter(r=>r.date>=a&&r.date<=b).reduce((s
  let ex=of("exp").filter(r=>r.date>=a&&r.date<=b).reduce((s,r)=>s+num(r.amount),0);
  if(cfg.mileExp)ex+=of("mil").filter(r=>r.date>=a&&r.date<=b).reduce((s,r)=>s+num(r.miles)*cfg.rate,0);
  let sv=0,ot=0;of("work").filter(r=>r.date>=a&&r.date<=b).forEach(r=>{(TYPES[r.type]==="S"?sv+=num(r.hours):ot+=num(r.hours))});
- return{rv,ex,pf:rv-ex,sv,ot,ph:sv+ot?(rv-ex)/(sv+ot):0}}
+ return{rv,ex,pf:rv-ex,sv,ot,ph:(sv+(cfg.phSvc?0:ot))?(rv-ex)/(sv+(cfg.phSvc?0:ot)):0}}
 function dash(){const s=stats(from,to),ytd=stats(yr+"-01-01",today).rv;
- const K=[["Revenue YTD",money(ytd)],["Revenue",money(s.rv)],["Expenses",money(s.ex)],["Profit",money(s.pf)],["Profit / Hr",money(s.ph)],["Service Hours",hr(s.sv)],["Other Hours",hr(s.ot)]];
+ const K=[["Revenue YTD",money(ytd)],["Revenue",money(s.rv)],["Expenses",money(s.ex)],["Profit",money(s.pf)],["Profit / Hr"+(cfg.phSvc?" (service hrs)":""),money(s.ph)],["Service Hours",hr(s.sv)],["Other Hours",hr(s.ot)]];
  const fy=+from.slice(0,4),mo=[...Array(12)].map((_,i)=>{const m=String(i+1).padStart(2,"0"),a=`${fy}-${m}-01`,b=`${fy}-${m}-31`;return{m:new Date(fy,i,1).toLocaleString("en-US",{month:"short"}),...stats(a,b)}});
  const mx=Math.max(1,...mo.map(m=>Math.max(m.rv,m.ex)));
  const emps={};of("work").filter(inR).forEach(r=>{const e=r.employee||"(none)";emps[e]=emps[e]||[0,0];emps[e][TYPES[r.type]==="S"?0:1]+=num(r.hours)});
@@ -80,6 +80,7 @@ function dash(){const s=stats(from,to),ytd=stats(yr+"-01-01",today).rv;
   h("div",{cls:"box row"},h("label",{},"From",h("input",{type:"date",value:from,on:{change:e=>{from=e.target.value;render()}}})),h("label",{},"To",h("input",{type:"date",value:to,on:{change:e=>{to=e.target.value;render()}}})),
    h("label",{},"Mileage rate $/mi",h("input",{type:"number",step:"0.001",value:cfg.rate,style:"width:90px",on:{change:e=>{cfg.rate=num(e.target.value);saveCfg();render()}}})),
    h("label",{},"Mileage counts as expense",h("select",{on:{change:e=>{cfg.mileExp=e.target.value==="Yes";saveCfg();render()}}},...["Yes","No"].map(o=>h("option",{...(o===(cfg.mileExp?"Yes":"No")?{selected:""}:{})},o)))),
+   h("label",{},"Profit / Hr uses",h("select",{on:{change:e=>{cfg.phSvc=e.target.value==="svc";saveCfg();render()}}},h("option",{value:"all",...(cfg.phSvc?{}:{selected:""})},"All hours"),h("option",{value:"svc",...(cfg.phSvc?{selected:""}:{})},"Service hours only"))),
    h("div",{cls:"note"},"Revenue YTD runs Jan 1 to today. Mileage rate is a placeholder: confirm the current IRS rate.")),
   h("div",{cls:"cards"},K.map(([l,v])=>h("div",{cls:"k"},h("small",{},l),h("b",{},v)))),
   h("div",{cls:"box sc"},h("h2",{},"Monthly summary, "+fy),h("table",{},h("thead",{},h("tr",{},["Month","Revenue","Expenses","Profit","Service hrs","Other hrs",""].map((t,i)=>h("th",{cls:i&&i<6?"n":""},t)))),
@@ -122,9 +123,26 @@ function estimates(){
  return h("div",{},h("div",{cls:"box row"},h("button",{cls:"pri",on:{click:()=>{const e={kind:"est",num:nxt(),date:today,status:"Draft",lines:[{desc:"",qty:1,unit:"job",price:0}]};save(e).then(()=>{sel=rows.find(r=>r.num===e.num&&r.kind==="est")?.id;render()})}}},"+ New estimate"),
   h("label",{},"Search",h("input",{type:"search",placeholder:"number, client, address…",on:{input:ev=>{q=ev.target.value;fill()}}}))),
   h("div",{cls:"box sc"},h("h2",{},"Estimates: table of contents"),h("table",{},h("thead",{},h("tr",{},["Estimate #","Date","Client","Property","Job","Status","Total"].map((t,i)=>h("th",{cls:i>5?"n":""},t)))),body),h("div",{cls:"note"},"Click a row to open, edit, or print it.")))}
-const TABS=[["dash","Dashboard"],["work","Work Log"],["rev","Revenue"],["exp","Expenses"],["mil","Mileage"],["est","Estimates"]];
+const TSTAT=["Not started","In progress","Blocked","Done"],TCAT=["Client work","Equipment","Admin","Marketing","Finance","Other"];let tfilter="Open";
+function todo(){const f={},mk=(k,lab,el)=>{f[k]=el;return h("label",{},lab,el)};
+ const cats=[...new Set([...TCAT,...of("todo").map(r=>r.category).filter(Boolean)])],ppl=[...new Set(rows.map(r=>r.employee||r.assignee).filter(Boolean))];
+ const form=h("div",{cls:"box row"},mk("category","Category",h("input",{list:"dl-cat",style:"width:130px"})),mk("desc","Description",h("input",{style:"width:220px"})),mk("notes","Notes",h("input",{style:"width:200px"})),
+  mk("assignee","Assignee",h("input",{list:"dl-ppl",style:"width:130px"})),mk("due","Due date",h("input",{type:"date"})),mk("status","Status",h("select",{},...TSTAT.map(x=>h("option",{},x)))),
+  h("button",{cls:"pri",on:{click:()=>{if(!f.desc.value.trim())return;const r={kind:"todo"};for(const k in f)r[k]=f[k].value;save(r)}}},"Add"),
+  h("datalist",{id:"dl-cat"},cats.map(v=>h("option",{value:v}))),h("datalist",{id:"dl-ppl"},ppl.map(v=>h("option",{value:v}))));
+ const all=of("todo"),list=all.filter(r=>tfilter==="All"||(tfilter==="Open"?r.status!=="Done":r.status===tfilter)).sort((a,b)=>(a.due||"9999").localeCompare(b.due||"9999"));
+ const od=all.filter(r=>r.due&&r.due<today&&r.status!=="Done").length;
+ const c=(r,k,w,ty="text",ls)=>h("td",{},h("input",{type:ty,value:r[k]||"",style:`width:${w}`+(k==="due"&&r.due&&r.due<today&&r.status!=="Done"?";color:var(--bad)":""),...(ls?{list:ls}:{}),on:{change:e=>{r[k]=e.target.value;save(r)}}}));
+ return h("div",{},form,h("div",{cls:"box sc"},h("div",{cls:"row",style:"margin-bottom:8px"},h("h2",{style:"margin:0"},"To Do"),h("label",{},"Show",h("select",{on:{change:e=>{tfilter=e.target.value;render()}}},...["Open","All",...TSTAT].map(o=>h("option",{...(o===tfilter?{selected:""}:{})},o)))),
+   h("div",{cls:"note"},all.filter(r=>r.status!=="Done").length+" open"+(od?" · "+od+" overdue":""))),
+  h("table",{},h("thead",{},h("tr",{},["Category","Description","Notes","Assignee","Due","Status",""].map(t=>h("th",{},t)))),
+   h("tbody",{},list.map(r=>h("tr",{},c(r,"category","120px","text","dl-cat"),c(r,"desc","220px"),c(r,"notes","200px"),c(r,"assignee","120px","text","dl-ppl"),c(r,"due","135px","date"),
+    h("td",{},h("select",{on:{change:e=>{r.status=e.target.value;save(r)}}},...TSTAT.map(x=>h("option",{...(x===r.status?{selected:""}:{})},x)))),
+    h("td",{},h("button",{cls:"x",title:"Delete",on:{click:()=>confirm("Delete this to-do?")&&del(r.id)}},"✕")))))),
+  h("div",{cls:"note"},list.length+" shown, sorted by due date. Edit any cell directly; overdue dates show in red.")))}
+const TABS=[["dash","Dashboard"],["work","Work Log"],["rev","Revenue"],["exp","Expenses"],["mil","Mileage"],["est","Estimates"],["todo","To Do"]];
 function render(){$("#nav").replaceChildren(...TABS.map(([k,l])=>h("button",{cls:tab===k?"on":"",on:{click:()=>{tab=k;sel=null;render()}}},l)));
- $("#view").replaceChildren(tab==="dash"?dash():tab==="est"?estimates():log(tab))}
+ $("#view").replaceChildren(tab==="dash"?dash():tab==="est"?estimates():tab==="todo"?todo():log(tab))}
 render();
 try{const d=JSON.parse(localStorage.getItem(KEY)||"null");if(d){rows=d.rows||[];cfg={...cfg,...d.cfg}}}catch(e){}
 $("#status").textContent="Saved in this browser. Use Export backup regularly.";render();
