@@ -25,7 +25,7 @@ td.n,th.n{text-align:right}tr.click{cursor:pointer}.x{color:var(--bad);border:0;
 .note{color:var(--mute);font-size:12px}h2{font-size:15px;margin:0 0 8px}
 @media print{nav,header,.noprint{display:none}}
 </style></head><body>
-<header><h1>Great Outdoors Landscaping · Tracker</h1><div class="note" id="status">Loading…</div><div class="row noprint" style="margin-top:8px"><button onclick="exportData()">Export backup</button><button onclick="document.getElementById('imp').click()">Import backup / CSV</button><input id="imp" type="file" hidden onchange="importData(this.files[0]);this.value=''"></div></header>
+<header><h1>Great Outdoors Landscaping · Tracker</h1><div class="note" id="status">Loading…</div><div class="row noprint" id="bar" style="margin-top:8px;display:none"><span id="who" class="note"></span><button onclick="exportData()">Export backup</button><button onclick="document.getElementById('imp').click()">Import backup / CSV</button><input id="imp" type="file" hidden onchange="importData(this.files[0]);this.value=''"><button onclick="chgPw()">Change password</button><button onclick="logout()">Log out</button></div></header>
 <nav id="nav"></nav><main id="view"></main>
 <script>
 const TYPES={Mowing:"S","Edging / Trimming":"S",Weeding:"S",Mulching:"S",Pruning:"S",Planting:"S",Fertilizing:"S",Irrigation:"S","Cleanup / Haul-away":"S",Estimating:"O","Drive Time":"O","Admin / Bookkeeping":"O","Equipment Maintenance":"O",Training:"O"};
@@ -44,14 +44,18 @@ const num=v=>parseFloat(v)||0, hr=n=>(n||0).toFixed(1);
 function h(tag,a={},...kids){const e=document.createElement(tag);for(const k in a){if(k==="on")for(const ev in a.on)e.addEventListener(ev,a.on[ev]);else if(k==="cls")e.className=a[k];else if(k==="value")e.value=a[k];else e.setAttribute(k,a[k])}
  kids.flat().forEach(c=>e.append(c instanceof Node?c:document.createTextNode(c??"")));return e}
 const of=k=>rows.filter(r=>r.kind===k), inR=r=>r.date>=from&&r.date<=to;
-const uid=()=>Math.random().toString(36).slice(2,10)+Date.now().toString(36);
+const uid=()=>crypto.randomUUID();
 async function save(rec){const id=rec.id||uid();const {id:_,...d}=rec;const i=rows.findIndex(r=>r.id===id);const full={...d,id};
  if(i>=0)rows[i]=full;else rows.push(full);
- persist();render()}
-async function del(id){rows=rows.filter(r=>r.id!==id);persist();render()}
+ sync(api("POST",{rows:[full]}));render()}
+async function del(id){const r0=rows.find(r=>r.id===id);rows=rows.filter(r=>r.id!==id);if(r0)sync(api("DELETE",null,"?kind="+r0.kind+"&id="+id));render()}
 const KEY="go-tracker-v1";
-function persist(){try{localStorage.setItem(KEY,JSON.stringify({rows,cfg}));$("#status").textContent="Saved in this browser."}catch(e){$("#status").textContent="Could not save: browser storage is unavailable."}}
-function saveCfg(){persist()}
+const HJ={"Content-Type":"application/json"};
+async function api(method,body,qs=""){const r=await fetch("/api/data"+qs,{method,headers:HJ,body:body?JSON.stringify(body):undefined});
+ if(r.status===401){location.reload();throw new Error("Signed out")}
+ const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||("Error "+r.status));return j}
+function sync(p){$("#status").textContent="Saving…";return p.then(()=>{$("#status").textContent="Saved to the database."}).catch(e=>{$("#status").textContent="NOT SAVED: "+e.message+". Refresh and try again."})}
+function saveCfg(){if(me&&me.role==="admin")sync(api("POST",{settings:cfg}))}
 function exportData(){const a=h("a",{href:URL.createObjectURL(new Blob([JSON.stringify({rows,cfg})],{type:"application/json"})),download:"go-tracker-backup-"+today+".json"});document.body.append(a);a.click();a.remove()}
 function parseCSV(t){const R=[];let r=[],c="",q=false;for(let i=0;i<t.length;i++){const ch=t[i];if(q){if(ch==='"'){if(t[i+1]==='"'){c+='"';i++}else q=false}else c+=ch}else if(ch==='"')q=true;else if(ch===","){r.push(c);c=""}else if(ch==="\n"||ch==="\r"){if(ch==="\r"&&t[i+1]==="\n")i++;r.push(c);c="";R.push(r);r=[]}else c+=ch}
  if(c||r.length){r.push(c);R.push(r)}return R.filter(x=>x.some(v=>v.trim()))}
@@ -64,8 +68,8 @@ function importCSV(text){const R=parseCSV(text.replace(/^\uFEFF/,""));if(R.lengt
   const rec={kind,id:uid()};KINDS[kind].f.forEach(([k,,ty])=>rec[k]=ty==="number"?String(num(String(o[k]||"").replace(/[$,]/g,""))):(o[k]||""));rec.date=d;out.push(rec)});
  if(!out.length)return alert("No valid rows. Each row needs a date (YYYY-MM-DD or M/D/YYYY)."+(bad.length?" Problem rows: "+bad.slice(0,10).join(", "):""));
  if(!confirm("Add "+out.length+" rows to your data?"+(bad.length?" ("+bad.length+" skipped: rows "+bad.slice(0,10).join(", ")+")":"")))return;
- rows.push(...out);persist();render()}
-function importData(f){if(!f)return;if(/\.csv$/i.test(f.name)){const r=new FileReader();r.onload=()=>importCSV(r.result);r.readAsText(f);return}const r=new FileReader();r.onload=()=>{try{const d=JSON.parse(r.result);if(!Array.isArray(d.rows))throw 0;if(!confirm("Replace all current data with this backup?"))return;rows=d.rows;cfg={...cfg,...d.cfg};persist();render()}catch(e){alert("That file is not a valid backup.")}};r.readAsText(f)}
+ rows.push(...out);sync(api("POST",{rows:out}));render()}
+function importData(f){if(!f)return;if(/\.csv$/i.test(f.name)){const r=new FileReader();r.onload=()=>importCSV(r.result);r.readAsText(f);return}const r=new FileReader();r.onload=()=>{try{const d=JSON.parse(r.result);if(!Array.isArray(d.rows))throw 0;if(!confirm("Upload "+d.rows.length+" rows from this backup to the database?"))return;const add=d.rows.map(x=>({...x,id:uid()}));rows.push(...add);sync(api("POST",{rows:add}));render()}catch(e){alert("That file is not a valid backup.")}};r.readAsText(f)}
 function stats(a,b){const rv=of("rev").filter(r=>r.date>=a&&r.date<=b).reduce((s,r)=>s+num(r.amount),0);
  let ex=of("exp").filter(r=>r.date>=a&&r.date<=b).reduce((s,r)=>s+num(r.amount),0);
  if(cfg.mileExp)ex+=of("mil").filter(r=>r.date>=a&&r.date<=b).reduce((s,r)=>s+num(r.miles)*cfg.rate,0);
@@ -140,10 +144,42 @@ function todo(){const f={},mk=(k,lab,el)=>{f[k]=el;return h("label",{},lab,el)};
     h("td",{},h("select",{on:{change:e=>{r.status=e.target.value;save(r)}}},...TSTAT.map(x=>h("option",{...(x===r.status?{selected:""}:{})},x)))),
     h("td",{},h("button",{cls:"x",title:"Delete",on:{click:()=>confirm("Delete this to-do?")&&del(r.id)}},"✕")))))),
   h("div",{cls:"note"},list.length+" shown, sorted by due date. Edit any cell directly; overdue dates show in red.")))}
+let me=null,users=[];const NEED={dash:"rev",work:"work",rev:"rev",exp:"exp",mil:"mil",est:"est",todo:"todo"};
+const U=async(method,body,qs="")=>{const r=await fetch("/api/users"+qs,{method,headers:HJ,body:body?JSON.stringify(body):undefined});const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||r.status);return j};
+async function loadUsers(){try{users=(await U("GET")).users}catch(e){}render()}
+function usersView(){if(!usersView.on){usersView.on=1;loadUsers()}const f={},mk=(k,l,el)=>{f[k]=el;return h("label",{},l,el)};
+ return h("div",{},h("div",{cls:"box row"},mk("username","Username",h("input",{autocomplete:"off"})),mk("name","Name",h("input",{})),mk("password","Temporary password (8+ chars)",h("input",{type:"text",autocomplete:"off"})),
+  mk("role","Role",h("select",{},h("option",{value:"crew"},"Crew (work log, mileage, to-dos)"),h("option",{value:"admin"},"Admin (everything)"))),
+  h("button",{cls:"pri",on:{click:async()=>{try{await U("POST",{username:f.username.value,name:f.name.value,password:f.password.value,role:f.role.value});loadUsers()}catch(e){alert(e.message)}}}},"Add user")),
+  h("div",{cls:"box sc"},h("h2",{},"Users"),h("table",{},h("thead",{},h("tr",{},["Username","Name","Role",""].map(t=>h("th",{},t)))),
+   h("tbody",{},users.map(u=>h("tr",{},h("td",{},u.username),h("td",{},u.name),h("td",{},u.role),h("td",{},
+    h("button",{on:{click:async()=>{const p=prompt("New password for "+u.username+" (8+ characters)");if(p)try{await U("PATCH",{id:u.id,password:p});alert("Password updated.")}catch(e){alert(e.message)}}}},"Reset password")," ",
+    u.id===me.id?"":h("button",{cls:"x",on:{click:async()=>{if(confirm("Delete "+u.username+"?"))try{await U("DELETE",null,"?id="+u.id);loadUsers()}catch(e){alert(e.message)}}}},"✕")))))),
+  h("div",{cls:"note"},"Give crew members their username and temporary password; they can change it with Change password. Crew can't see revenue, expenses, estimates, or the dashboard.")))}
 const TABS=[["dash","Dashboard"],["work","Work Log"],["rev","Revenue"],["exp","Expenses"],["mil","Mileage"],["est","Estimates"],["todo","To Do"]];
-function render(){$("#nav").replaceChildren(...TABS.map(([k,l])=>h("button",{cls:tab===k?"on":"",on:{click:()=>{tab=k;sel=null;render()}}},l)));
- $("#view").replaceChildren(tab==="dash"?dash():tab==="est"?estimates():tab==="todo"?todo():log(tab))}
-render();
-try{const d=JSON.parse(localStorage.getItem(KEY)||"null");if(d){rows=d.rows||[];cfg={...cfg,...d.cfg}}}catch(e){}
-$("#status").textContent="Saved in this browser. Use Export backup regularly.";render();
+const visTabs=()=>{const t=TABS.filter(([k])=>me.kinds.includes(NEED[k]));if(me.role==="admin")t.push(["users","Users"]);return t};
+function render(){if(!me)return;const vt=visTabs();if(!vt.some(([k])=>k===tab))tab=vt[0][0];
+ $("#nav").replaceChildren(...vt.map(([k,l])=>h("button",{cls:tab===k?"on":"",on:{click:()=>{tab=k;sel=null;usersView.on=0;render()}}},l)));
+ $("#view").replaceChildren(tab==="users"?usersView():tab==="dash"?dash():tab==="est"?estimates():tab==="todo"?todo():log(tab))}
+async function logout(){await fetch("/api/auth",{method:"POST",headers:HJ,body:JSON.stringify({action:"logout"})});location.reload()}
+async function chgPw(){const cur=prompt("Current password");if(cur===null)return;const nw=prompt("New password (8+ characters)");if(!nw)return;
+ const r=await fetch("/api/auth",{method:"POST",headers:HJ,body:JSON.stringify({action:"password",current:cur,password:nw})});const j=await r.json().catch(()=>({}));alert(r.ok?"Password changed.":(j.error||"Could not change password."))}
+function showLogin(setup){const f={},err=h("div",{cls:"note",style:"color:var(--bad)"});
+ const mk=(k,l,ty="text")=>{f[k]=h("input",{type:ty,autocomplete:k==="password"?(setup?"new-password":"current-password"):"username",on:{keydown:e=>e.key==="Enter"&&go()}});return h("label",{},l,f[k])};
+ const go=async()=>{const body={action:setup?"setup":"login"};for(const k in f)body[k]=f[k].value;err.textContent="";
+  try{const r=await fetch("/api/auth",{method:"POST",headers:HJ,body:JSON.stringify(body)});const j=await r.json().catch(()=>({}));if(!r.ok){err.textContent=j.error||"Could not sign in";return}boot()}catch(e){err.textContent="Network error"}};
+ $("#status").textContent=setup?"First-time setup":"Please sign in.";
+ $("#view").replaceChildren(h("div",{cls:"box",style:"max-width:340px;display:flex;flex-direction:column;gap:10px;margin-top:16px"},h("h2",{},setup?"Create the admin account":"Sign in"),
+  setup?[mk("name","Your name"),mk("setupCode","Setup code")]:"",mk("username","Username"),mk("password","Password","password"),h("button",{cls:"pri",on:{click:go}},setup?"Create admin account":"Sign in"),err,
+  setup?h("div",{cls:"note"},"The setup code is the SETUP_CODE environment variable you set in Vercel."):""))}
+async function boot(){try{const a=await (await fetch("/api/auth")).json();
+  if(a.error)return $("#status").textContent=a.error;
+  if(!a.user)return showLogin(a.needsSetup);
+  me=a.user;$("#who").textContent=me.name+" ("+me.role+")";$("#bar").style.display="flex";
+  const d=await api("GET");rows=d.rows;cfg={...cfg,...d.settings};$("#status").textContent="Connected to the database.";render();
+  if(me.role==="admin"&&!rows.length){let old=null;try{old=JSON.parse(localStorage.getItem("go-tracker-v1")||"null")}catch(e){}
+   if(old&&old.rows&&old.rows.length&&confirm("Found "+old.rows.length+" entries saved in this browser. Upload them to the database?")){
+    const add=old.rows.map(x=>({...x,id:uid()}));rows.push(...add);await sync(api("POST",{rows:add,settings:old.cfg}));localStorage.removeItem("go-tracker-v1");render()}}
+ }catch(e){$("#status").textContent="Could not load: "+e.message}}
+boot();
 </script></body></html>
