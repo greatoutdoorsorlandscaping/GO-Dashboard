@@ -56,3 +56,33 @@ export function errorMessage(e) {
     ? e.message
     : "Server error";
 }
+
+// kind -> table and columns. Types: d = date, n = number, s = text
+export const T = {
+  work: { t: "work_log", c: { date: "d", employee: "s", type: "s", location: "s", hours: "n", notes: "s" } },
+  rev:  { t: "revenue",  c: { date: "d", client: "s", desc: "s", amount: "n", inv: "s" } },
+  exp:  { t: "expenses", c: { date: "d", cat: "s", vendor: "s", amount: "n", notes: "s" } },
+  mil:  { t: "mileage",  c: { date: "d", route: "s", purpose: "s", miles: "n" } },
+  todo: { t: "todos",    c: { category: "s", desc: "s", notes: "s", assignee: "s", due: "d", status: "s" } },
+};
+export const selectFor = (k) =>
+  `select '${k}' as kind, id::text as id, ` +
+  Object.entries(T[k].c).map(([c, t]) => (t === "d" ? `to_char("${c}", 'YYYY-MM-DD') as "${c}"` : `"${c}"::text as "${c}"`)).join(", ") +
+  ` from "${T[k].t}"`;
+
+export const EST_SELECT = `select 'est' as kind, e.id::text as id, e.num, to_char(e.date, 'YYYY-MM-DD') as date, e.client, e.addr, e.job, e.status,
+  coalesce((select json_agg(json_build_object('desc', l."desc", 'qty', l.qty, 'unit', l.unit, 'price', l.price) order by l.line_no)
+            from estimate_lines l where l.estimate_id = e.id), '[]'::json) as lines
+  from estimates e order by e.num`;
+
+
+export const SETTINGS_SQL =
+  'select mileage_rate::float as rate, tax_rate::float as tax, mileage_is_expense as "mileExp", profit_per_hr_service_only as "phSvc" from settings where id = 1';
+
+// Full copy of everything an admin can see (users and password hashes are never included).
+export async function snapshot(db) {
+  const parts = ROLE_KINDS.admin.map((k) => db.query(k === "est" ? EST_SELECT : selectFor(k)));
+  const sets = await Promise.all([...parts, db.query(SETTINGS_SQL)]);
+  const cfg = sets.pop()[0] || {};
+  return { taken_at: new Date().toISOString(), rows: sets.flat(), cfg };
+}
