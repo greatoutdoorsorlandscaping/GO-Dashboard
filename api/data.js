@@ -1,14 +1,6 @@
 import crypto from "node:crypto";
-import { sql, currentUser, isUuid, fail, errorMessage } from "./_lib.js";
+import { sql, currentUser, isUuid, fail, errorMessage, T, selectFor, EST_SELECT, SETTINGS_SQL } from "./_lib.js";
 
-// kind -> table and columns. Types: d = date, n = number, s = text
-const T = {
-  work: { t: "work_log", c: { date: "d", employee: "s", type: "s", location: "s", hours: "n", notes: "s" } },
-  rev:  { t: "revenue",  c: { date: "d", client: "s", desc: "s", amount: "n", inv: "s" } },
-  exp:  { t: "expenses", c: { date: "d", cat: "s", vendor: "s", amount: "n", notes: "s" } },
-  mil:  { t: "mileage",  c: { date: "d", route: "s", purpose: "s", miles: "n" } },
-  todo: { t: "todos",    c: { category: "s", desc: "s", notes: "s", assignee: "s", due: "d", status: "s" } },
-};
 const PG = { d: "date", n: "numeric", s: "text" };
 const EST_STATUS = ["Draft", "Sent", "Accepted", "Declined", "Completed"];
 const TODO_STATUS = ["Not started", "In progress", "Blocked", "Done"];
@@ -26,16 +18,6 @@ function clean(kind, r) {
   } else if (!o.date) return null;
   return o;
 }
-
-const selectFor = (k) =>
-  `select '${k}' as kind, id::text as id, ` +
-  Object.entries(T[k].c).map(([c, t]) => (t === "d" ? `to_char("${c}", 'YYYY-MM-DD') as "${c}"` : `"${c}"::text as "${c}"`)).join(", ") +
-  ` from "${T[k].t}"`;
-
-const EST_SELECT = `select 'est' as kind, e.id::text as id, e.num, to_char(e.date, 'YYYY-MM-DD') as date, e.client, e.addr, e.job, e.status,
-  coalesce((select json_agg(json_build_object('desc', l."desc", 'qty', l.qty, 'unit', l.unit, 'price', l.price) order by l.line_no)
-            from estimate_lines l where l.estimate_id = e.id), '[]'::json) as lines
-  from estimates e order by e.num`;
 
 async function saveEstimates(db, list) {
   const ests = [], lines = [];
@@ -71,8 +53,7 @@ export default async function handler(req, res) {
 
     if (req.method === "GET") {
       const parts = me.kinds.map((k) => (k === "est" ? db.query(EST_SELECT) : db.query(selectFor(k))));
-      const sets = await Promise.all([...parts, db.query(
-        "select mileage_rate::float as rate, tax_rate::float as tax, mileage_is_expense as \"mileExp\", profit_per_hr_service_only as \"phSvc\" from settings where id = 1")]);
+      const sets = await Promise.all([...parts, db.query(SETTINGS_SQL)]);
       const settings = sets.pop()[0] || {};
       return res.json({ rows: sets.flat(), settings });
     }
