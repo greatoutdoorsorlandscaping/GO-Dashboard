@@ -23,9 +23,20 @@ input,select{border:1px solid var(--line);background:var(--card);border-radius:6
 td.n,th.n{text-align:right}tr.click{cursor:pointer}.x{color:var(--bad);border:0;background:none;padding:2px 6px}
 .bar{height:10px;background:var(--pri);border-radius:5px;min-width:1px}.bar.e{background:var(--acc)}
 .note{color:var(--mute);font-size:12px}h2{font-size:15px;margin:0 0 8px}
-@media print{nav,header,.noprint{display:none}}
+#menu{display:none;background:transparent;color:#f3d4b4;border-color:#f3d4b4;font-size:18px;padding:2px 10px;margin-right:10px}
+.hd{display:flex;align-items:center}
+#side{position:fixed;top:0;left:0;bottom:0;width:290px;max-width:85vw;background:var(--card);border-right:1px solid var(--line);transform:translateX(-105%);transition:transform .2s;z-index:20;overflow-y:auto;padding:calc(env(safe-area-inset-top,0px) + 14px) 14px 20px}
+#side.open{transform:none}#scrim{position:fixed;inset:0;background:rgba(0,0,0,.4);display:none;z-index:15}#scrim.open{display:block}
+#side button{display:block;width:100%;text-align:left;margin:6px 0}#side h3{font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--mute);margin:18px 0 4px}
+#side .bki{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:5px 0;border-bottom:1px solid var(--line);font-size:13px}#side a{color:var(--ink)}
+@media print{nav,header,#side,#scrim,.noprint{display:none}}
 </style></head><body>
-<header><h1>Great Outdoors Landscaping · Tracker</h1><div class="note" id="status">Loading…</div><div class="row noprint" id="bar" style="margin-top:8px;display:none"><span id="who" class="note"></span><button onclick="exportData()">Export backup</button><button onclick="document.getElementById('imp').click()">Import backup / CSV</button><input id="imp" type="file" hidden onchange="importData(this.files[0]);this.value=''"><button onclick="chgPw()">Change password</button><button onclick="logout()">Log out</button></div></header>
+<header><div class="hd"><button id="menu" onclick="toggleSide()" aria-label="Open menu">☰</button><h1>Great Outdoors Landscaping · Tracker</h1></div><div class="note" id="status">Loading…</div></header>
+<div id="scrim" onclick="toggleSide(false)"></div>
+<aside id="side" aria-label="Menu"><div style="display:flex;justify-content:space-between;align-items:center"><b id="who"></b><button onclick="toggleSide(false)" style="width:auto" aria-label="Close menu">✕</button></div>
+<h3>Data</h3><button onclick="exportData()">Export backup (download)</button><button onclick="document.getElementById('imp').click()">Import backup / CSV</button><input id="imp" type="file" hidden onchange="importData(this.files[0]);this.value=''">
+<div id="bk" style="display:none"><h3>Monthly backups</h3><div class="note">Saved automatically on the 1st of each month. Newest 36 are kept.</div><button onclick="backupNow()">Back up now</button><div id="bklist"></div></div>
+<h3>Account</h3><button onclick="chgPw()">Change password</button><button onclick="logout()">Log out</button></aside>
 <nav id="nav"></nav><main id="view"></main>
 <script>
 const TYPES={Mowing:"S","Edging / Trimming":"S",Weeding:"S",Mulching:"S",Pruning:"S",Planting:"S",Fertilizing:"S",Irrigation:"S","Cleanup / Haul-away":"S",Estimating:"O","Drive Time":"O","Admin / Bookkeeping":"O","Equipment Maintenance":"O",Training:"O"};
@@ -56,7 +67,7 @@ async function api(method,body,qs=""){const r=await fetch("/api/data"+qs,{method
  const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||("Error "+r.status));return j}
 function sync(p){$("#status").textContent="Saving…";return p.then(()=>{$("#status").textContent="Saved to the database."}).catch(e=>{$("#status").textContent="NOT SAVED: "+e.message+". Refresh and try again."})}
 function saveCfg(){if(me&&me.role==="admin")sync(api("POST",{settings:cfg}))}
-function exportData(){const a=h("a",{href:URL.createObjectURL(new Blob([JSON.stringify({rows,cfg})],{type:"application/json"})),download:"go-tracker-backup-"+today+".json"});document.body.append(a);a.click();a.remove()}
+function exportData(){toggleSide(false);const a=h("a",{href:URL.createObjectURL(new Blob([JSON.stringify({rows,cfg})],{type:"application/json"})),download:"go-tracker-backup-"+today+".json"});document.body.append(a);a.click();a.remove()}
 function parseCSV(t){const R=[];let r=[],c="",q=false;for(let i=0;i<t.length;i++){const ch=t[i];if(q){if(ch==='"'){if(t[i+1]==='"'){c+='"';i++}else q=false}else c+=ch}else if(ch==='"')q=true;else if(ch===","){r.push(c);c=""}else if(ch==="\n"||ch==="\r"){if(ch==="\r"&&t[i+1]==="\n")i++;r.push(c);c="";R.push(r);r=[]}else c+=ch}
  if(c||r.length){r.push(c);R.push(r)}return R.filter(x=>x.some(v=>v.trim()))}
 function isoDate(v){v=(v||"").trim();let m;if(/^\d{4}-\d{2}-\d{2}$/.test(v))return v;if(m=v.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})$/)){const y=m[3].length===2?"20"+m[3]:m[3];return `${y}-${m[1].padStart(2,"0")}-${m[2].padStart(2,"0")}`}return ""}
@@ -69,7 +80,7 @@ function importCSV(text){const R=parseCSV(text.replace(/^\uFEFF/,""));if(R.lengt
  if(!out.length)return alert("No valid rows. Each row needs a date (YYYY-MM-DD or M/D/YYYY)."+(bad.length?" Problem rows: "+bad.slice(0,10).join(", "):""));
  if(!confirm("Add "+out.length+" rows to your data?"+(bad.length?" ("+bad.length+" skipped: rows "+bad.slice(0,10).join(", ")+")":"")))return;
  rows.push(...out);sync(api("POST",{rows:out}));render()}
-function importData(f){if(!f)return;if(/\.csv$/i.test(f.name)){const r=new FileReader();r.onload=()=>importCSV(r.result);r.readAsText(f);return}const r=new FileReader();r.onload=()=>{try{const d=JSON.parse(r.result);if(!Array.isArray(d.rows))throw 0;if(!confirm("Upload "+d.rows.length+" rows from this backup to the database?"))return;const add=d.rows.map(x=>({...x,id:uid()}));rows.push(...add);sync(api("POST",{rows:add}));render()}catch(e){alert("That file is not a valid backup.")}};r.readAsText(f)}
+function importData(f){if(!f)return;if(/\.csv$/i.test(f.name)){const r=new FileReader();r.onload=()=>importCSV(r.result);r.readAsText(f);return}const r=new FileReader();r.onload=()=>{try{const d=JSON.parse(r.result);if(!Array.isArray(d.rows))throw 0;if(!confirm("Restore "+d.rows.length+" rows from this backup into the database? (Rows already there are updated; nothing is deleted.)"))return;const add=d.rows.map(x=>({...x,id:/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(x.id||"")?x.id:uid()}));add.forEach(x=>{const i=rows.findIndex(r=>r.id===x.id);if(i>=0)rows[i]=x;else rows.push(x)});sync(api("POST",{rows:add}));render()}catch(e){alert("That file is not a valid backup.")}};r.readAsText(f)}
 function stats(a,b){const rv=of("rev").filter(r=>r.date>=a&&r.date<=b).reduce((s,r)=>s+num(r.amount),0);
  let ex=of("exp").filter(r=>r.date>=a&&r.date<=b).reduce((s,r)=>s+num(r.amount),0);
  if(cfg.mileExp)ex+=of("mil").filter(r=>r.date>=a&&r.date<=b).reduce((s,r)=>s+num(r.miles)*cfg.rate,0);
@@ -161,6 +172,12 @@ const visTabs=()=>{const t=TABS.filter(([k])=>me.kinds.includes(NEED[k]));if(me.
 function render(){if(!me)return;const vt=visTabs();if(!vt.some(([k])=>k===tab))tab=vt[0][0];
  $("#nav").replaceChildren(...vt.map(([k,l])=>h("button",{cls:tab===k?"on":"",on:{click:()=>{tab=k;sel=null;usersView.on=0;render()}}},l)));
  $("#view").replaceChildren(tab==="users"?usersView():tab==="dash"?dash():tab==="est"?estimates():tab==="todo"?todo():log(tab))}
+function toggleSide(f){const o=f===undefined?!$("#side").classList.contains("open"):f;$("#side").classList.toggle("open",o);$("#scrim").classList.toggle("open",o);if(o)loadBackups()}
+async function loadBackups(){if(!me||me.role!=="admin")return;$("#bk").style.display="block";
+ try{const r=await fetch("/api/backup");const j=await r.json();if(!r.ok)throw new Error(j.error);
+  $("#bklist").replaceChildren(...(j.backups.length?j.backups.map(b=>h("div",{cls:"bki"},h("span",{},b.period+(b.kind==="auto"?" (auto)":" (manual)")+" · "+b.row_count+" rows · saved "+new Date(b.created_at).toLocaleDateString()),h("a",{href:"/api/backup?id="+b.id,download:"go-backup-"+b.period+".json"},"Download"))):[h("div",{cls:"note"},"No backups yet.")]))}
+ catch(e){$("#bklist").textContent="Could not load backups: "+e.message}}
+async function backupNow(){try{const r=await fetch("/api/backup",{method:"POST",headers:HJ});const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||r.status);loadBackups()}catch(e){alert("Backup failed: "+e.message)}}
 async function logout(){await fetch("/api/auth",{method:"POST",headers:HJ,body:JSON.stringify({action:"logout"})});location.reload()}
 async function chgPw(){const cur=prompt("Current password");if(cur===null)return;const nw=prompt("New password (8+ characters)");if(!nw)return;
  const r=await fetch("/api/auth",{method:"POST",headers:HJ,body:JSON.stringify({action:"password",current:cur,password:nw})});const j=await r.json().catch(()=>({}));alert(r.ok?"Password changed.":(j.error||"Could not change password."))}
@@ -172,10 +189,10 @@ function showLogin(setup){const f={},err=h("div",{cls:"note",style:"color:var(--
  $("#view").replaceChildren(h("div",{cls:"box",style:"max-width:340px;display:flex;flex-direction:column;gap:10px;margin-top:16px"},h("h2",{},setup?"Create the admin account":"Sign in"),
   setup?[mk("name","Your name"),mk("setupCode","Setup code")]:"",mk("username","Username"),mk("password","Password","password"),h("button",{cls:"pri",on:{click:go}},setup?"Create admin account":"Sign in"),err,
   setup?h("div",{cls:"note"},"The setup code is the SETUP_CODE environment variable you set in Vercel."):""))}
-async function boot(){try{const a=await (await fetch("/api/auth")).json();
+async function boot(){try{const ar=await fetch("/api/auth");if(!(ar.headers.get("content-type")||"").includes("json"))return $("#status").textContent="The /api folder was not found on this site (HTTP "+ar.status+"). Make sure api/ and package.json are in the repo folder Vercel deploys, then redeploy.";const a=await ar.json();
   if(a.error)return $("#status").textContent=a.error;
   if(!a.user)return showLogin(a.needsSetup);
-  me=a.user;$("#who").textContent=me.name+" ("+me.role+")";$("#bar").style.display="flex";
+  me=a.user;$("#who").textContent=me.name+" ("+me.role+")";$("#menu").style.display="inline-block";
   const d=await api("GET");rows=d.rows;cfg={...cfg,...d.settings};$("#status").textContent="Connected to the database.";render();
   if(me.role==="admin"&&!rows.length){let old=null;try{old=JSON.parse(localStorage.getItem("go-tracker-v1")||"null")}catch(e){}
    if(old&&old.rows&&old.rows.length&&confirm("Found "+old.rows.length+" entries saved in this browser. Upload them to the database?")){
